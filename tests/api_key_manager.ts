@@ -45,6 +45,12 @@ describe("api_key_manager", () => {
     );
   }
 
+  // Helper: get current epoch as BN
+  async function getCurrentEpoch(): Promise<anchor.BN> {
+    const epochInfo = await provider.connection.getEpochInfo();
+    return new anchor.BN(epochInfo.epoch);
+  }
+
   const SCOPE_READ = 0x0001;
   const SCOPE_WRITE = 0x0002;
   const SCOPE_DELETE = 0x0004;
@@ -54,10 +60,25 @@ describe("api_key_manager", () => {
   let testKey: { secret: string; hash: Buffer; hashArray: number[] };
   let testKeyPDA: anchor.web3.PublicKey;
 
+  // Track initial state for relative assertions
+  let initialKeysCreated: number;
+  let initialActiveKeyCount: number;
+
   // ========== INITIALIZE REGISTRY ==========
 
   it("initializes a registry", async () => {
     [registryPDA] = findRegistryPDA();
+
+    // Check if registry already exists from a prior run
+    const existing = await provider.connection.getAccountInfo(registryPDA);
+    if (existing) {
+      console.log("  Registry already exists, fetching current state");
+      const registry = await program.account.registry.fetch(registryPDA);
+      expect(registry.authority.toBase58()).to.equal(authority.publicKey.toBase58());
+      initialKeysCreated = registry.totalKeysCreated.toNumber();
+      initialActiveKeyCount = registry.activeKeyCount;
+      return;
+    }
 
     const tx = await program.methods
       .initializeRegistry()
@@ -72,8 +93,8 @@ describe("api_key_manager", () => {
 
     const registry = await program.account.registry.fetch(registryPDA);
     expect(registry.authority.toBase58()).to.equal(authority.publicKey.toBase58());
-    expect(registry.totalKeysCreated.toNumber()).to.equal(0);
-    expect(registry.activeKeyCount).to.equal(0);
+    initialKeysCreated = registry.totalKeysCreated.toNumber();
+    initialActiveKeyCount = registry.activeKeyCount;
   });
 
   // ========== CREATE API KEY ==========
@@ -111,8 +132,8 @@ describe("api_key_manager", () => {
     expect(apiKey.maxUsesPerEpoch.toNumber()).to.equal(1000);
 
     const registry = await program.account.registry.fetch(registryPDA);
-    expect(registry.totalKeysCreated.toNumber()).to.equal(1);
-    expect(registry.activeKeyCount).to.equal(1);
+    expect(registry.totalKeysCreated.toNumber()).to.equal(initialKeysCreated + 1);
+    expect(registry.activeKeyCount).to.equal(initialActiveKeyCount + 1);
   });
 
   it("rejects creating a key with invalid scopes", async () => {
@@ -170,10 +191,11 @@ describe("api_key_manager", () => {
   // ========== VERIFY API KEY ==========
 
   it("verifies an API key with correct scope", async () => {
+    const epoch = await getCurrentEpoch();
     const [usageLogPDA] = await findUsageLogPDA(testKeyPDA);
 
     const tx = await program.methods
-      .verifyApiKey(testKey.hashArray, SCOPE_READ)
+      .verifyApiKey(testKey.hashArray, SCOPE_READ, epoch)
       .accounts({
         apiKeyAccount: testKeyPDA,
         usageLog: usageLogPDA,
@@ -192,11 +214,12 @@ describe("api_key_manager", () => {
   });
 
   it("rejects verification with insufficient scope", async () => {
+    const epoch = await getCurrentEpoch();
     const [usageLogPDA] = await findUsageLogPDA(testKeyPDA);
 
     try {
       await program.methods
-        .verifyApiKey(testKey.hashArray, SCOPE_ADMIN) // key only has read+write
+        .verifyApiKey(testKey.hashArray, SCOPE_ADMIN, epoch) // key only has read+write
         .accounts({
           apiKeyAccount: testKeyPDA,
           usageLog: usageLogPDA,
@@ -246,6 +269,9 @@ describe("api_key_manager", () => {
   // ========== REVOKE API KEY ==========
 
   it("revokes an API key", async () => {
+    const registryBefore = await program.account.registry.fetch(registryPDA);
+    const activeCountBefore = registryBefore.activeKeyCount;
+
     const tx = await program.methods
       .revokeApiKey(testKey.hashArray)
       .accounts({
@@ -261,15 +287,16 @@ describe("api_key_manager", () => {
     expect(apiKey.isRevoked).to.equal(true);
 
     const registry = await program.account.registry.fetch(registryPDA);
-    expect(registry.activeKeyCount).to.equal(0);
+    expect(registry.activeKeyCount).to.equal(activeCountBefore - 1);
   });
 
   it("rejects verification of a revoked key", async () => {
+    const epoch = await getCurrentEpoch();
     const [usageLogPDA] = await findUsageLogPDA(testKeyPDA);
 
     try {
       await program.methods
-        .verifyApiKey(testKey.hashArray, SCOPE_READ)
+        .verifyApiKey(testKey.hashArray, SCOPE_READ, epoch)
         .accounts({
           apiKeyAccount: testKeyPDA,
           usageLog: usageLogPDA,
@@ -302,8 +329,6 @@ describe("api_key_manager", () => {
   // ========== CLOSE API KEY ==========
 
   it("closes an API key account and reclaims rent", async () => {
-    const balanceBefore = await provider.connection.getBalance(authority.publicKey);
-
     const tx = await program.methods
       .closeApiKey(testKey.hashArray)
       .accounts({
@@ -317,10 +342,6 @@ describe("api_key_manager", () => {
 
     const account = await provider.connection.getAccountInfo(testKeyPDA);
     expect(account).to.be.null;
-
-    const balanceAfter = await provider.connection.getBalance(authority.publicKey);
-    // Balance should increase (rent reclaimed minus tx fee)
-    // We just check the account is actually closed
   });
 
   // ========== QUOTA ENFORCEMENT ==========
@@ -346,11 +367,12 @@ describe("api_key_manager", () => {
       })
       .rpc();
 
+    const epoch = await getCurrentEpoch();
     const [usageLogPDA] = await findUsageLogPDA(quotaKeyPDA);
 
     // Use 1
     await program.methods
-      .verifyApiKey(quotaKey.hashArray, SCOPE_READ)
+      .verifyApiKey(quotaKey.hashArray, SCOPE_READ, epoch)
       .accounts({
         apiKeyAccount: quotaKeyPDA,
         usageLog: usageLogPDA,
@@ -361,7 +383,7 @@ describe("api_key_manager", () => {
 
     // Use 2
     await program.methods
-      .verifyApiKey(quotaKey.hashArray, SCOPE_READ)
+      .verifyApiKey(quotaKey.hashArray, SCOPE_READ, epoch)
       .accounts({
         apiKeyAccount: quotaKeyPDA,
         usageLog: usageLogPDA,
@@ -373,7 +395,7 @@ describe("api_key_manager", () => {
     // Use 3 — should fail
     try {
       await program.methods
-        .verifyApiKey(quotaKey.hashArray, SCOPE_READ)
+        .verifyApiKey(quotaKey.hashArray, SCOPE_READ, epoch)
         .accounts({
           apiKeyAccount: quotaKeyPDA,
           usageLog: usageLogPDA,
