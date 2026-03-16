@@ -27,20 +27,20 @@ A production backend pattern — **API key management** — rebuilt as a Solana 
 In a traditional backend, API key management involves:
 
 ```
-┌─────────────┐       ┌───────────────────┐       ┌──────────────┐
-│  Client App  │──────▶│   API Gateway      │──────▶│   Backend    │
-│  (sends key) │       │  • lookup hash     │       │   Service    │
-└─────────────┘       │  • check scopes    │       └──────────────┘
+┌─────────────┐        ┌────────────────────┐       ┌──────────────┐
+│  Client App │────▶  |   API Gateway      | ─────▶│   Backend    │
+│  (sends key)│        │  • lookup hash     │       │   Service    │
+└─────────────┘        │  • check scopes    │       └──────────────┘
                        │  • enforce quota   │
                        │  • log request     │
-                       └────────┬──────────┘
+                       └────────┬───────────┘
                                 │
-                       ┌────────▼──────────┐
+                       ┌────────▼───────────┐
                        │  PostgreSQL/Redis  │
                        │  • key hashes      │
                        │  • scopes (RBAC)   │
                        │  • rate counters   │
-                       └───────────────────┘
+                       └────────────────────┘
 ```
 
 1. **Key Storage**: Hashed keys stored in PostgreSQL/Redis with metadata (name, scopes, expiry)
@@ -58,10 +58,10 @@ The trust model: **you trust the server operator**. Key validation, quota enforc
 This program reimagines the same system using Solana's account model:
 
 ```
-┌─────────────┐       ┌─────────────────────────────────────────┐
-│  Client App  │──────▶│         Solana Program (on-chain)        │
+┌──────────────┐       ┌─────────────────────────────────────────┐
+│  Client App  │──────▶│        Solana Program (on-chain)       │
 │  (sends hash)│       │                                         │
-└─────────────┘       │  verify_api_key(hash, scope, epoch)     │
+└──────────────┘       │  verify_api_key(hash, scope, epoch)     │
                        │    ├─ is_revoked?  → KeyRevoked         │
                        │    ├─ expired?     → KeyExpired         │
                        │    ├─ has scope?   → InsufficientScope  │
@@ -70,10 +70,10 @@ This program reimagines the same system using Solana's account model:
                        └──────────────┬──────────────────────────┘
                                       │
                        ┌──────────────▼──────────────────────────┐
-                       │         PDA Accounts (on-chain state)    │
-                       │  • Registry    → tracks all keys         │
-                       │  • ApiKey      → hash, scopes, expiry    │
-                       │  • UsageLog    → per-epoch rate counter   │
+                       │         PDA Accounts (on-chain state)   │
+                       │  • Registry    → tracks all keys        │
+                       │  • ApiKey      → hash, scopes, expiry   │
+                       │  • UsageLog    → per-epoch rate counter │
                        └─────────────────────────────────────────┘
 ```
 
