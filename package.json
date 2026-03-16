@@ -1,0 +1,24 @@
+{
+  "name": "api-key-manager",
+  "version": "0.1.0",
+  "description": "On-chain API Key Management System for Solana",
+  "scripts": {
+    "test": "anchor test",
+    "cli": "ts-node client/cli.ts"
+  },
+  "dependencies": {
+    "@coral-xyz/anchor": "^0.29.0",
+    "@solana/web3.js": "^1.87.6",
+    "commander": "^11.1.0",
+    "bs58": "^5.0.0"
+  },
+  "devDependencies": {
+    "@types/chai": "^4.3.11",
+    "@types/mocha": "^10.0.6",
+    "chai": "^4.3.10",
+    "mocha": "^10.2.0",
+    "ts-mocha": "^10.0.0",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.3.3"
+  }
+}
